@@ -6,6 +6,9 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
+import { ThemeProvider } from "@/providers/theme-provider";
+import { LearnLogStoreProvider } from "@/providers/learnlog-store";
+import { ToastProvider } from "@/providers/toast-provider";
 
 function makeQueryClient() {
   return new QueryClient({
@@ -34,9 +37,12 @@ export default function LayoutClient({
 
   return (
     <QueryClientProvider client={queryClient}>
-      {children}
+      <ThemeProvider>
+        <ToastProvider>
+          <LearnLogStoreProvider>{children}</LearnLogStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>
       <ReactQueryDevtools initialIsOpen={false} />
     </QueryClientProvider>
   );
 }
-
