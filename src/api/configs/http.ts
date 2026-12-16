@@ -43,7 +43,7 @@ export class Http {
           Cookies.remove("access_token");
           if (typeof window !== "undefined") {
             // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Axios interceptor runs outside React router context
-            window.location.href = "/auth/login";
+            window.location.href = "/login";
           }
         }
 
