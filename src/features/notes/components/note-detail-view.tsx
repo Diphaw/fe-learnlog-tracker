@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { mapNoteDto, mapTagDto } from "@/api/configs/mappers";
+import { useGetNoteDetail } from "@/api/domains/notes/query";
 import { useLearnLog } from "@/providers/learnlog-store";
 import { useToast } from "@/providers/toast-provider";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -21,20 +23,69 @@ import {
 } from "@/components/ui/icons";
 import { cn } from "@/utils/cn";
 import { estimateReadingMinutes, formatHumanDate } from "@/utils/date";
+import { getErrorMessage } from "@/utils/error";
 import type { NoteDetailViewProps, NoteFormValues } from "../types";
 import { NoteEditor } from "./note-editor";
 
 export function NoteDetailView({ noteId }: NoteDetailViewProps) {
   const router = useRouter();
-  const { notes, tags, updateNote, deleteNote, togglePinNote, setNoteStatus } =
-    useLearnLog();
+  const {
+    user,
+    notes,
+    tags,
+    isLoadingData,
+    updateNote,
+    deleteNote,
+    togglePinNote,
+    setNoteStatus,
+  } = useLearnLog();
   const { toast } = useToast();
 
   const [isEditing, setIsEditing] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
-  const note = useMemo(() => notes.find((n) => n.id === noteId), [noteId, notes]);
-  const tagMap = useMemo(() => new Map(tags.map((t) => [t.id, t])), [tags]);
+  const noteFromList = useMemo(
+    () => notes.find((n) => n.id === noteId),
+    [noteId, notes]
+  );
+
+  const detailQuery = useGetNoteDetail(
+    { path: { id: noteId } },
+    { enabled: Boolean(noteId) && !noteFromList && !isLoadingData }
+  );
+
+  const detailNoteDto = detailQuery.data?.data;
+
+  const note = useMemo(() => {
+    if (noteFromList) return noteFromList;
+    if (detailNoteDto) {
+      return mapNoteDto(detailNoteDto, user.id);
+    }
+    return undefined;
+  }, [detailNoteDto, noteFromList, user.id]);
+
+  const tagMap = useMemo(() => {
+    const map = new Map(tags.map((t) => [t.id, t]));
+    if (detailNoteDto?.tags) {
+      for (const t of detailNoteDto.tags) {
+        if (!map.has(t.id)) {
+          map.set(t.id, mapTagDto(t, user.id));
+        }
+      }
+    }
+    return map;
+  }, [detailNoteDto, tags, user.id]);
+
+  if (!note && (isLoadingData || detailQuery.isPending)) {
+    return (
+      <div className="mx-auto max-w-3xl animate-pulse space-y-4 rounded-2xl border border-border bg-surface p-8">
+        <div className="h-5 w-32 rounded bg-surface-subtle" />
+        <div className="h-8 w-3/4 rounded bg-surface-subtle" />
+        <div className="h-4 w-full rounded bg-surface-subtle" />
+        <div className="h-40 w-full rounded bg-surface-subtle" />
+      </div>
+    );
+  }
 
   if (!note) {
     return (
@@ -56,21 +107,29 @@ export function NoteDetailView({ noteId }: NoteDetailViewProps) {
     .filter((t): t is NonNullable<typeof t> => Boolean(t));
 
   if (isEditing) {
-    const handleSave = (values: NoteFormValues) => {
-      updateNote(note.id, {
-        title: values.title,
-        summary: values.summary || null,
-        source_url: values.source_url || null,
-        content: values.content,
-        status: values.status,
-        is_pinned: values.is_pinned,
-        tag_ids: values.tag_ids,
-      });
-      toast({
-        tone: "success",
-        title: "Changes saved",
-      });
-      setIsEditing(false);
+    const handleSave = async (values: NoteFormValues) => {
+      try {
+        await updateNote(note.id, {
+          title: values.title,
+          summary: values.summary || null,
+          source_url: values.source_url || null,
+          content: values.content,
+          status: values.status,
+          is_pinned: values.is_pinned,
+          tag_ids: values.tag_ids,
+        });
+        toast({
+          tone: "success",
+          title: "Changes saved",
+        });
+        setIsEditing(false);
+      } catch (err) {
+        toast({
+          tone: "danger",
+          title: "Failed to save changes",
+          description: getErrorMessage(err),
+        });
+      }
     };
 
     return (
@@ -79,11 +138,71 @@ export function NoteDetailView({ noteId }: NoteDetailViewProps) {
         backHref={`/notes/${note.id}`}
         backLabel="Cancel Editing"
         submitLabel="Save Changes"
-        onSubmit={handleSave}
+        onSubmit={(values) => void handleSave(values)}
         onCancel={() => setIsEditing(false)}
       />
     );
   }
+
+  const handleTogglePin = async () => {
+    try {
+      await togglePinNote(note.id);
+    } catch (err) {
+      toast({
+        tone: "danger",
+        title: "Failed to update pin status",
+        description: getErrorMessage(err),
+      });
+    }
+  };
+
+  const handleToggleArchive = async () => {
+    const nextStatus = note.status === "ARCHIVED" ? "PUBLISHED" : "ARCHIVED";
+    const prevStatus = note.status;
+    try {
+      await setNoteStatus(note.id, nextStatus);
+      toast({
+        title: nextStatus === "ARCHIVED" ? "Note archived" : "Note restored",
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void setNoteStatus(note.id, prevStatus).catch((err) =>
+              toast({
+                tone: "danger",
+                title: "Failed to restore status",
+                description: getErrorMessage(err),
+              })
+            );
+          },
+        },
+      });
+    } catch (err) {
+      toast({
+        tone: "danger",
+        title: "Failed to update note status",
+        description: getErrorMessage(err),
+      });
+    }
+  };
+
+  const handleDelete = async () => {
+    try {
+      await deleteNote(note.id);
+      setConfirmDeleteOpen(false);
+      toast({
+        tone: "danger",
+        title: "Note deleted",
+        description: `"${note.title}" has been removed.`,
+      });
+      router.push("/notes");
+    } catch (err) {
+      toast({
+        tone: "danger",
+        title: "Failed to delete note",
+        description: getErrorMessage(err),
+      });
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -101,8 +220,10 @@ export function NoteDetailView({ noteId }: NoteDetailViewProps) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => togglePinNote(note.id)}
-            className={cn(note.is_pinned && "border-accent/40 bg-accent-soft text-accent")}
+            onClick={() => void handleTogglePin()}
+            className={cn(
+              note.is_pinned && "border-accent/40 bg-accent-soft text-accent"
+            )}
           >
             <PinIcon className="h-3.5 w-3.5" />
             <span>{note.is_pinned ? "Pinned" : "Pin"}</span>
@@ -111,18 +232,7 @@ export function NoteDetailView({ noteId }: NoteDetailViewProps) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              const nextStatus = note.status === "ARCHIVED" ? "PUBLISHED" : "ARCHIVED";
-              const prevStatus = note.status;
-              setNoteStatus(note.id, nextStatus);
-              toast({
-                title: nextStatus === "ARCHIVED" ? "Note archived" : "Note restored",
-                action: {
-                  label: "Undo",
-                  onClick: () => setNoteStatus(note.id, prevStatus),
-                },
-              });
-            }}
+            onClick={() => void handleToggleArchive()}
           >
             <ArchiveIcon className="h-3.5 w-3.5" />
             <span>{note.status === "ARCHIVED" ? "Restore" : "Archive"}</span>
@@ -197,7 +307,7 @@ export function NoteDetailView({ noteId }: NoteDetailViewProps) {
         open={confirmDeleteOpen}
         onClose={() => setConfirmDeleteOpen(false)}
         title="Delete this note?"
-        description="This action permanently removes the note from your Knowledge Base."
+        description="This action removes the note from your Knowledge Base."
         maxWidthClassName="max-w-sm"
       >
         <div className="flex items-center justify-end gap-2">
@@ -211,16 +321,7 @@ export function NoteDetailView({ noteId }: NoteDetailViewProps) {
           <Button
             variant="danger"
             size="sm"
-            onClick={() => {
-              deleteNote(note.id);
-              setConfirmDeleteOpen(false);
-              toast({
-                tone: "danger",
-                title: "Note deleted",
-                description: `"${note.title}" has been removed.`,
-              });
-              router.push("/notes");
-            }}
+            onClick={() => void handleDelete()}
           >
             Delete Note
           </Button>

@@ -1,29 +1,39 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { useLogin } from "@/api/domains/auth/query";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { EyeIcon, EyeOffIcon } from "@/components/ui/icons";
-import { useLearnLog } from "@/providers/learnlog-store";
+import { getErrorMessage } from "@/utils/error";
+import { hasAuthSession, saveAuthTokens } from "@/utils/token";
 import { AUTH_VALIDATION } from "../constants";
 
 export function LoginForm() {
   const router = useRouter();
-  const { user, updateProfile } = useLearnLog();
+  const queryClient = useQueryClient();
+  const loginMutation = useLogin();
 
-  const [email, setEmail] = useState(user.email);
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (event: React.FormEvent) => {
+  useEffect(() => {
+    if (hasAuthSession()) {
+      router.replace("/dashboard");
+    }
+  }, [router]);
+
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError(null);
 
-    if (!email.trim() || !email.includes("@")) {
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
       setError("Please enter a valid email address.");
       return;
     }
@@ -34,13 +44,20 @@ export function LoginForm() {
       return;
     }
 
-    setSubmitting(true);
-    updateProfile({ email: email.trim() });
-    router.push("/dashboard");
+    try {
+      const res = await loginMutation.mutateAsync({
+        body: { email: trimmedEmail, password },
+      });
+      saveAuthTokens(res.data);
+      queryClient.clear();
+      router.replace("/dashboard");
+    } catch (err) {
+      setError(getErrorMessage(err, "Invalid email or password."));
+    }
   };
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-4">
+    <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
       {error && (
         <div
           role="alert"
@@ -91,25 +108,14 @@ export function LoginForm() {
         </div>
       </div>
 
-      <Button type="submit" size="lg" className="w-full" disabled={submitting}>
-        {submitting ? "Signing in..." : "Sign in to workspace"}
-      </Button>
-
-      <div className="relative py-2">
-        <div className="absolute inset-0 flex items-center">
-          <span className="w-full border-t border-border" />
-        </div>
-        <div className="relative flex justify-center text-xs">
-          <span className="bg-surface px-2 text-text-muted">or</span>
-        </div>
-      </div>
-
-      <Link
-        href="/dashboard"
-        className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-border bg-surface-subtle/60 px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-hover"
+      <Button
+        type="submit"
+        size="lg"
+        className="w-full"
+        disabled={loginMutation.isPending}
       >
-        Continue with Demo Account
-      </Link>
+        {loginMutation.isPending ? "Signing in..." : "Sign in to workspace"}
+      </Button>
 
       <p className="pt-2 text-center text-xs text-text-secondary">
         Don&apos;t have an account yet?{" "}
