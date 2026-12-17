@@ -1,10 +1,29 @@
-import type { AxiosInstance, AxiosRequestConfig } from "axios";
+import type {
+  AxiosError,
+  AxiosInstance,
+  AxiosRequestConfig,
+  InternalAxiosRequestConfig,
+} from "axios";
 import axios from "axios";
-import Cookies from "js-cookie";
+import {
+  clearAuthTokens,
+  getAccessToken,
+  getRefreshToken,
+  saveAuthTokens,
+  type AuthTokenPayload,
+} from "@/utils/token";
+import type { ApiResult } from "./types";
+
+interface RetryableRequestConfig extends InternalAxiosRequestConfig {
+  _retry?: boolean;
+}
+
+const AUTH_ENDPOINTS = ["/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/refresh"];
 
 export class Http {
   private api: AxiosInstance;
   private baseURL: string;
+  private refreshPromise: Promise<string> | null = null;
 
   constructor(baseURL: string) {
     this.baseURL = baseURL ?? "";
@@ -19,12 +38,51 @@ export class Http {
     this.setupInterceptors();
   }
 
+  private async refreshAccessToken(): Promise<string> {
+    if (this.refreshPromise) {
+      return this.refreshPromise;
+    }
+
+    const refreshToken = getRefreshToken();
+    if (!refreshToken) {
+      throw new Error("Missing refresh token");
+    }
+
+    this.refreshPromise = axios
+      .post<ApiResult<AuthTokenPayload>>(
+        `${this.baseURL}/api/v1/auth/refresh`,
+        { refreshToken },
+        { headers: { "Content-Type": "application/json" } }
+      )
+      .then((res) => {
+        const tokens = res.data.data;
+        saveAuthTokens(tokens);
+        return tokens.access_token;
+      })
+      .finally(() => {
+        this.refreshPromise = null;
+      });
+
+    return this.refreshPromise;
+  }
+
+  private redirectToLogin() {
+    clearAuthTokens();
+    if (typeof window !== "undefined") {
+      const path = window.location.pathname;
+      if (path !== "/login" && path !== "/register") {
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Axios interceptor runs outside React router context
+        window.location.href = "/login";
+      }
+    }
+  }
+
   private setupInterceptors() {
     /**
      * ===== REQUEST INTERCEPTOR =====
      */
     this.api.interceptors.request.use((config) => {
-      const accessToken = Cookies.get("access_token");
+      const accessToken = getAccessToken();
 
       if (accessToken) {
         config.headers.Authorization = `Bearer ${accessToken}`;
@@ -38,13 +96,32 @@ export class Http {
      */
     this.api.interceptors.response.use(
       (response) => response,
-      async (error) => {
-        if (error.response?.status === 401) {
-          Cookies.remove("access_token");
-          if (typeof window !== "undefined") {
-            // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Axios interceptor runs outside React router context
-            window.location.href = "/login";
+      async (error: AxiosError) => {
+        const originalConfig = error.config as RetryableRequestConfig | undefined;
+        const requestUrl = originalConfig?.url ?? "";
+        const isAuthEndpoint = AUTH_ENDPOINTS.some((path) =>
+          requestUrl.includes(path)
+        );
+
+        if (
+          error.response?.status === 401 &&
+          originalConfig &&
+          !originalConfig._retry &&
+          !isAuthEndpoint
+        ) {
+          if (getRefreshToken()) {
+            originalConfig._retry = true;
+            try {
+              const nextAccessToken = await this.refreshAccessToken();
+              originalConfig.headers.Authorization = `Bearer ${nextAccessToken}`;
+              return this.api.request(originalConfig);
+            } catch {
+              this.redirectToLogin();
+              return Promise.reject(error.response?.data || error);
+            }
           }
+
+          this.redirectToLogin();
         }
 
         return Promise.reject(error.response?.data || error);

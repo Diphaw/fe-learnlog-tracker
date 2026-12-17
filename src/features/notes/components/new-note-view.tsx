@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useLearnLog } from "@/providers/learnlog-store";
 import { useToast } from "@/providers/toast-provider";
+import { getErrorMessage } from "@/utils/error";
 import type { NoteFormValues } from "../types";
 import { NoteEditor } from "./note-editor";
 
@@ -11,22 +12,30 @@ export function NewNoteView() {
   const { createNote } = useLearnLog();
   const { toast } = useToast();
 
-  const handleCreate = (values: NoteFormValues) => {
-    const created = createNote({
-      title: values.title,
-      summary: values.summary || null,
-      source_url: values.source_url || null,
-      content: values.content,
-      status: values.status,
-      is_pinned: values.is_pinned,
-      tag_ids: values.tag_ids,
-    });
-    toast({
-      tone: "success",
-      title: "Note saved",
-      description: `"${created.title}" added to your Knowledge Base.`,
-    });
-    router.push(`/notes/${created.id}`);
+  const handleCreate = async (values: NoteFormValues) => {
+    try {
+      const created = await createNote({
+        title: values.title,
+        summary: values.summary || null,
+        source_url: values.source_url || null,
+        content: values.content,
+        status: values.status,
+        is_pinned: values.is_pinned,
+        tag_ids: values.tag_ids,
+      });
+      toast({
+        tone: "success",
+        title: "Note saved",
+        description: `"${created.title}" added to your Knowledge Base.`,
+      });
+      router.push(`/notes/${created.id}`);
+    } catch (err) {
+      toast({
+        tone: "danger",
+        title: "Failed to save note",
+        description: getErrorMessage(err),
+      });
+    }
   };
 
   return (
@@ -44,7 +53,7 @@ export function NewNoteView() {
         backHref="/notes"
         backLabel="Back to Notes"
         submitLabel="Save Note"
-        onSubmit={handleCreate}
+        onSubmit={(values) => void handleCreate(values)}
       />
     </div>
   );

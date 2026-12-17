@@ -1,4 +1,7 @@
 import { Http } from "./http";
 
-export const baseApi = new Http(process.env.NEXT_PUBLIC_BASE_URL ?? "");
+const BASE_URL = (
+  process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:4000"
+).replace(/\/+$/, "");
 
+export const baseApi = new Http(BASE_URL);

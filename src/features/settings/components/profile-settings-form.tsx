@@ -26,9 +26,12 @@ function formatClock(timestamp: number, timezone: string): string {
   }
 }
 
-export function ProfileSettingsForm({ user, onSave }: ProfileSettingsFormProps) {
+export function ProfileSettingsForm({
+  user,
+  isSaving = false,
+  onSave,
+}: ProfileSettingsFormProps) {
   const [fullName, setFullName] = useState(user.full_name);
-  const [email, setEmail] = useState(user.email);
   const [timezone, setTimezone] = useState(user.timezone);
   const [nowMs, setNowMs] = useState<number | null>(null);
 
@@ -46,9 +49,8 @@ export function ProfileSettingsForm({ user, onSave }: ProfileSettingsFormProps) 
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    onSave({
+    void onSave({
       full_name: fullName.trim() || user.full_name,
-      email: email.trim() || user.email,
       timezone,
     });
   };
@@ -81,9 +83,10 @@ export function ProfileSettingsForm({ user, onSave }: ProfileSettingsFormProps) 
               <Input
                 id="settings-email"
                 type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
+                value={user.email}
+                disabled
+                readOnly
+                className="opacity-70"
               />
             </div>
           </div>
@@ -112,8 +115,8 @@ export function ProfileSettingsForm({ user, onSave }: ProfileSettingsFormProps) 
           </div>
 
           <div className="flex justify-end border-t border-border pt-4">
-            <Button type="submit" size="md">
-              Save Profile
+            <Button type="submit" size="md" disabled={isSaving}>
+              {isSaving ? "Saving..." : "Save Profile"}
             </Button>
           </div>
         </CardContent>

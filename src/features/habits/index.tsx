@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/icons";
 import { cn } from "@/utils/cn";
 import { formatFrequency, formatHumanDate, shiftDateKey } from "@/utils/date";
+import { getErrorMessage } from "@/utils/error";
 import { HabitCalendar } from "./components/habit-calendar";
 import { HabitCheckInModal } from "./components/habit-checkin-modal";
 import { HabitFormModal } from "./components/habit-form-modal";
@@ -79,43 +80,78 @@ export function HabitsFeature() {
     [selectedDate, todayKey]
   );
 
-  const handleToggleDateLog = (habit: Habit, dateKey: string) => {
+  const handleToggleDateLog = async (habit: Habit, dateKey: string) => {
     const previousLog = getHabitLogForDate(habit.id, dateKey);
-    const checkedNow = toggleHabitCheckIn(habit.id, dateKey);
+    try {
+      const checkedNow = await toggleHabitCheckIn(habit.id, dateKey);
 
-    if (checkedNow) {
+      if (checkedNow) {
+        toast({
+          tone: "success",
+          title: `Checked in "${habit.name}"`,
+          description: formatHumanDate(dateKey),
+        });
+      } else if (previousLog) {
+        toast({
+          title: `Removed check-in for "${habit.name}"`,
+          description: formatHumanDate(dateKey),
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void upsertHabitLog({
+                habit_id: habit.id,
+                log_date: dateKey,
+                duration_minutes: previousLog.duration_minutes,
+                notes: previousLog.notes,
+              }).catch((err) =>
+                toast({
+                  tone: "danger",
+                  title: "Failed to restore check-in",
+                  description: getErrorMessage(err),
+                })
+              );
+            },
+          },
+        });
+      }
+    } catch (err) {
       toast({
-        tone: "success",
-        title: `Checked in "${habit.name}"`,
-        description: formatHumanDate(dateKey),
-      });
-    } else if (previousLog) {
-      toast({
-        title: `Removed check-in for "${habit.name}"`,
-        description: formatHumanDate(dateKey),
-        action: {
-          label: "Undo",
-          onClick: () =>
-            upsertHabitLog({
-              habit_id: habit.id,
-              log_date: dateKey,
-              duration_minutes: previousLog.duration_minutes,
-              notes: previousLog.notes,
-            }),
-        },
+        tone: "danger",
+        title: "Failed to update check-in",
+        description: getErrorMessage(err),
       });
     }
   };
 
-  const handleFormSubmit = (payload: HabitFormPayload) => {
-    if (editingHabit) {
-      updateHabit(editingHabit.id, payload);
-      toast({ tone: "success", title: `Updated "${payload.name}"` });
-    } else {
-      createHabit(payload);
-      toast({ tone: "success", title: `Created "${payload.name}"` });
+  const handleFormSubmit = async (payload: HabitFormPayload) => {
+    try {
+      if (editingHabit) {
+        await updateHabit(editingHabit.id, payload);
+        toast({ tone: "success", title: `Updated "${payload.name}"` });
+      } else {
+        await createHabit(payload);
+        toast({ tone: "success", title: `Created "${payload.name}"` });
+      }
+      setEditingHabit(null);
+    } catch (err) {
+      toast({
+        tone: "danger",
+        title: "Failed to save habit",
+        description: getErrorMessage(err),
+      });
     }
-    setEditingHabit(null);
+  };
+
+  const handleToggleHabitActive = async (habitId: string) => {
+    try {
+      await toggleHabitActive(habitId);
+    } catch (err) {
+      toast({
+        tone: "danger",
+        title: "Failed to update habit status",
+        description: getErrorMessage(err),
+      });
+    }
   };
 
   const openCreateModal = () => {
@@ -312,7 +348,7 @@ export function HabitsFeature() {
                               <button
                                 key={dateKey}
                                 type="button"
-                                onClick={() => handleToggleDateLog(habit, dateKey)}
+                                onClick={() => void handleToggleDateLog(habit, dateKey)}
                                 aria-pressed={done}
                                 title={`${formatHumanDate(dateKey)} · click to toggle`}
                                 style={
@@ -337,7 +373,7 @@ export function HabitsFeature() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => toggleHabitActive(habit.id)}
+                            onClick={() => void handleToggleHabitActive(habit.id)}
                             className="text-xs"
                           >
                             {habit.is_active ? "Pause" : "Resume"}
@@ -412,7 +448,7 @@ export function HabitsFeature() {
                       <div className="flex min-w-0 items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => handleToggleDateLog(habit, selectedDate)}
+                          onClick={() => void handleToggleDateLog(habit, selectedDate)}
                           aria-pressed={checked}
                           aria-label={`Toggle ${habit.name} for ${selectedDate}`}
                           style={
@@ -470,7 +506,7 @@ export function HabitsFeature() {
           setFormOpen(false);
           setEditingHabit(null);
         }}
-        onSubmit={handleFormSubmit}
+        onSubmit={(payload) => void handleFormSubmit(payload)}
       />
 
       {/* Check-in detail modal for selectedDate */}
@@ -484,16 +520,37 @@ export function HabitsFeature() {
         onClose={() => setCheckInHabit(null)}
         onSave={({ duration_minutes, notes }) => {
           if (!checkInHabit) return;
-          upsertHabitLog({
+          void upsertHabitLog({
             habit_id: checkInHabit.id,
             log_date: selectedDate,
             duration_minutes,
             notes,
-          });
+          })
+            .then(() =>
+              toast({
+                tone: "success",
+                title: `Saved log for "${checkInHabit.name}"`,
+              })
+            )
+            .catch((err) =>
+              toast({
+                tone: "danger",
+                title: "Failed to save check-in",
+                description: getErrorMessage(err),
+              })
+            );
         }}
         onRemove={
           checkInHabit
-            ? () => removeHabitLog(checkInHabit.id, selectedDate)
+            ? () => {
+                void removeHabitLog(checkInHabit.id, selectedDate).catch((err) =>
+                  toast({
+                    tone: "danger",
+                    title: "Failed to remove check-in",
+                    description: getErrorMessage(err),
+                  })
+                );
+              }
             : undefined
         }
       />
@@ -515,11 +572,20 @@ export function HabitsFeature() {
             size="sm"
             onClick={() => {
               if (!deletingHabit) return;
-              const name = deletingHabit.name;
-              deleteHabit(deletingHabit.id);
-              if (focusHabitId === deletingHabit.id) setFocusHabitId(null);
-              setDeletingHabit(null);
-              toast({ tone: "danger", title: `Deleted "${name}"` });
+              const target = deletingHabit;
+              void deleteHabit(target.id)
+                .then(() => {
+                  if (focusHabitId === target.id) setFocusHabitId(null);
+                  setDeletingHabit(null);
+                  toast({ tone: "danger", title: `Deleted "${target.name}"` });
+                })
+                .catch((err) =>
+                  toast({
+                    tone: "danger",
+                    title: "Failed to delete habit",
+                    description: getErrorMessage(err),
+                  })
+                );
             }}
           >
             Delete Habit

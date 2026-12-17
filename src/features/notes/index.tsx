@@ -16,6 +16,7 @@ import {
   XIcon,
 } from "@/components/ui/icons";
 import { cn } from "@/utils/cn";
+import { getErrorMessage } from "@/utils/error";
 import { NoteCard } from "./components/note-card";
 import { NOTE_SORT_OPTIONS } from "./constants";
 import type { NoteSortBy, NoteStatusTab, NoteStatusTabItem } from "./types";
@@ -83,18 +84,46 @@ export function NotesFeature() {
       });
   }, [activeTab, notes, search, selectedTagIds, sortBy]);
 
-  const handleToggleArchive = (note: Note) => {
+  const handleTogglePin = async (noteId: string) => {
+    try {
+      await togglePinNote(noteId);
+    } catch (err) {
+      toast({
+        tone: "danger",
+        title: "Failed to update pin status",
+        description: getErrorMessage(err),
+      });
+    }
+  };
+
+  const handleToggleArchive = async (note: Note) => {
     const prevStatus = note.status;
     const nextStatus = note.status === "ARCHIVED" ? "PUBLISHED" : "ARCHIVED";
-    setNoteStatus(note.id, nextStatus);
-    toast({
-      title: nextStatus === "ARCHIVED" ? "Note archived" : "Note restored",
-      description: note.title,
-      action: {
-        label: "Undo",
-        onClick: () => setNoteStatus(note.id, prevStatus),
-      },
-    });
+    try {
+      await setNoteStatus(note.id, nextStatus);
+      toast({
+        title: nextStatus === "ARCHIVED" ? "Note archived" : "Note restored",
+        description: note.title,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void setNoteStatus(note.id, prevStatus).catch((err) =>
+              toast({
+                tone: "danger",
+                title: "Failed to restore status",
+                description: getErrorMessage(err),
+              })
+            );
+          },
+        },
+      });
+    } catch (err) {
+      toast({
+        tone: "danger",
+        title: "Failed to update note status",
+        description: getErrorMessage(err),
+      });
+    }
   };
 
   const tabs: NoteStatusTabItem[] = [
@@ -276,8 +305,8 @@ export function NotesFeature() {
                 note={note}
                 tags={noteTags}
                 todayKey={todayKey}
-                onTogglePin={togglePinNote}
-                onToggleArchive={handleToggleArchive}
+                onTogglePin={(id) => void handleTogglePin(id)}
+                onToggleArchive={(n) => void handleToggleArchive(n)}
               />
             );
           })}

@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useLearnLog } from "@/providers/learnlog-store";
+import { hasAuthSession } from "@/utils/token";
 import { useTheme } from "@/providers/theme-provider";
 import { useKeyboardShortcut } from "@/hooks/use-keyboard-shortcut";
 import { Button } from "@/components/ui/button";
@@ -58,7 +59,20 @@ function getInitials(name: string): string {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, notes, habits, habitLogs, overallStreak, todayKey } = useLearnLog();
+  const {
+    hydrated,
+    isAuthLoading,
+    isAuthenticated,
+    authError,
+    retryAuth,
+    user,
+    notes,
+    habits,
+    habitLogs,
+    overallStreak,
+    todayKey,
+    signOut,
+  } = useLearnLog();
   const { resolvedTheme, toggleTheme } = useTheme();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -66,10 +80,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [commandQuery, setCommandQuery] = useState("");
   const [activeCommandIndex, setActiveCommandIndex] = useState(0);
 
+  useEffect(() => {
+    if (hydrated && !hasAuthSession()) {
+      router.replace("/login");
+    }
+  }, [hydrated, router]);
+
   // Core User Flow #1: press 'C' anywhere (outside inputs) to jump to /notes/new
   useKeyboardShortcut({
     key: "c",
-    enabled: !commandOpen && pathname !== "/notes/new",
+    enabled: isAuthenticated && !commandOpen && pathname !== "/notes/new",
     onTrigger: useCallback(() => {
       router.push("/notes/new");
     }, [router]),
@@ -80,6 +100,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     key: "k",
     metaOrCtrl: true,
     ignoreInputs: false,
+    enabled: isAuthenticated,
     onTrigger: useCallback(() => {
       setCommandOpen((prev) => !prev);
     }, []),
@@ -391,22 +412,53 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <MoonIcon className="h-4 w-4" />
               )}
             </Button>
-            <Link
-              href="/login"
+            <button
+              type="button"
+              onClick={() => void signOut()}
               aria-label="Sign out"
               title="Sign out"
               className="inline-flex h-8 w-8 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary transition-colors"
             >
               <LogOutIcon className="h-4 w-4" />
-            </Link>
+            </button>
           </div>
         </div>
       </div>
     </div>
   );
 
+  const showAuthOverlay = Boolean(authError) || isAuthLoading || !isAuthenticated;
+
   return (
     <div className="flex min-h-screen bg-background text-text-primary">
+      {showAuthOverlay && (
+        <div className="fixed inset-0 z-50 flex min-h-screen items-center justify-center bg-background p-4 text-text-primary">
+          {authError ? (
+            <div className="w-full max-w-sm space-y-4 rounded-2xl border border-border bg-surface p-6 text-center">
+              <h2 className="font-serif text-lg font-medium text-text-primary">
+                Unable to connect to LearnLog API
+              </h2>
+              <p className="text-xs leading-relaxed text-text-secondary">
+                {authError}
+              </p>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <Button size="sm" onClick={retryAuth}>
+                  Retry
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => void signOut()}>
+                  Back to Sign In
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-3">
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-accent" />
+              <p className="text-xs text-text-muted">Loading workspace...</p>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Desktop sidebar */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-64 lg:flex-col border-r border-border bg-surface">
         {renderSidebarContent(false)}
