@@ -19,6 +19,7 @@ import {
 import { HabitCheckInModal } from "@/features/habits";
 import { cn } from "@/utils/cn";
 import { formatFrequency, isHabitScheduledForDate } from "@/utils/date";
+import { getErrorMessage } from "@/utils/error";
 
 export function TodayHabitsCard() {
   const {
@@ -56,36 +57,51 @@ export function TodayHabitsCard() {
       ? Math.round((scheduledCompletedCount / scheduledHabits.length) * 100)
       : 0;
 
-  const handleToggleHabit = (habit: Habit) => {
+  const handleToggleHabit = async (habit: Habit) => {
     const previousLog = getHabitLogForDate(habit.id, todayKey);
-    const checkedNow = toggleHabitCheckIn(habit.id, todayKey);
+    try {
+      const checkedNow = await toggleHabitCheckIn(habit.id, todayKey);
 
-    if (checkedNow) {
+      if (checkedNow) {
+        toast({
+          tone: "success",
+          title: `Checked in "${habit.name}"`,
+          description: "Today's streak and heatmap updated.",
+          action: {
+            label: "+ Duration",
+            onClick: () => setDetailHabit(habit),
+          },
+        });
+      } else if (previousLog) {
+        toast({
+          title: `Removed check-in for "${habit.name}"`,
+          description: previousLog.duration_minutes
+            ? `Cleared ${previousLog.duration_minutes} min log.`
+            : undefined,
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void upsertHabitLog({
+                habit_id: habit.id,
+                log_date: todayKey,
+                duration_minutes: previousLog.duration_minutes,
+                notes: previousLog.notes,
+              }).catch((err) =>
+                toast({
+                  tone: "danger",
+                  title: "Failed to restore check-in",
+                  description: getErrorMessage(err),
+                })
+              );
+            },
+          },
+        });
+      }
+    } catch (err) {
       toast({
-        tone: "success",
-        title: `Checked in "${habit.name}"`,
-        description: "Today's streak and heatmap updated.",
-        action: {
-          label: "+ Duration",
-          onClick: () => setDetailHabit(habit),
-        },
-      });
-    } else if (previousLog) {
-      toast({
-        title: `Removed check-in for "${habit.name}"`,
-        description: previousLog.duration_minutes
-          ? `Cleared ${previousLog.duration_minutes} min log.`
-          : undefined,
-        action: {
-          label: "Undo",
-          onClick: () =>
-            upsertHabitLog({
-              habit_id: habit.id,
-              log_date: todayKey,
-              duration_minutes: previousLog.duration_minutes,
-              notes: previousLog.notes,
-            }),
-        },
+        tone: "danger",
+        title: "Failed to update check-in",
+        description: getErrorMessage(err),
       });
     }
   };
@@ -163,7 +179,7 @@ export function TodayHabitsCard() {
                   <div className="flex min-w-0 flex-1 items-start gap-3">
                     <button
                       type="button"
-                      onClick={() => handleToggleHabit(habit)}
+                      onClick={() => void handleToggleHabit(habit)}
                       aria-pressed={isChecked}
                       aria-label={`Toggle check-in for ${habit.name}`}
                       style={
@@ -251,38 +267,67 @@ export function TodayHabitsCard() {
         onClose={() => setDetailHabit(null)}
         onSave={({ duration_minutes, notes }) => {
           if (!detailHabit) return;
-          upsertHabitLog({
-            habit_id: detailHabit.id,
+          const target = detailHabit;
+          void upsertHabitLog({
+            habit_id: target.id,
             log_date: todayKey,
             duration_minutes,
             notes,
-          });
-          toast({
-            tone: "success",
-            title: `Saved log for "${detailHabit.name}"`,
-            description: duration_minutes ? `${duration_minutes} min recorded.` : undefined,
-          });
+          })
+            .then(() =>
+              toast({
+                tone: "success",
+                title: `Saved log for "${target.name}"`,
+                description: duration_minutes
+                  ? `${duration_minutes} min recorded.`
+                  : undefined,
+              })
+            )
+            .catch((err) =>
+              toast({
+                tone: "danger",
+                title: "Failed to save log",
+                description: getErrorMessage(err),
+              })
+            );
         }}
         onRemove={
           detailHabit
             ? () => {
-                const prev = getHabitLogForDate(detailHabit.id, todayKey);
-                removeHabitLog(detailHabit.id, todayKey);
-                if (prev) {
-                  toast({
-                    title: `Removed check-in for "${detailHabit.name}"`,
-                    action: {
-                      label: "Undo",
-                      onClick: () =>
-                        upsertHabitLog({
-                          habit_id: detailHabit.id,
-                          log_date: todayKey,
-                          duration_minutes: prev.duration_minutes,
-                          notes: prev.notes,
-                        }),
-                    },
-                  });
-                }
+                const target = detailHabit;
+                const prev = getHabitLogForDate(target.id, todayKey);
+                void removeHabitLog(target.id, todayKey)
+                  .then(() => {
+                    if (prev) {
+                      toast({
+                        title: `Removed check-in for "${target.name}"`,
+                        action: {
+                          label: "Undo",
+                          onClick: () => {
+                            void upsertHabitLog({
+                              habit_id: target.id,
+                              log_date: todayKey,
+                              duration_minutes: prev.duration_minutes,
+                              notes: prev.notes,
+                            }).catch((err) =>
+                              toast({
+                                tone: "danger",
+                                title: "Failed to restore check-in",
+                                description: getErrorMessage(err),
+                              })
+                            );
+                          },
+                        },
+                      });
+                    }
+                  })
+                  .catch((err) =>
+                    toast({
+                      tone: "danger",
+                      title: "Failed to remove check-in",
+                      description: getErrorMessage(err),
+                    })
+                  );
               }
             : undefined
         }

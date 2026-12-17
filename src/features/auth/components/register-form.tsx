@@ -1,17 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRegister } from "@/api/domains/auth/query";
+import { userService } from "@/api/domains/users/service";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
-import { useLearnLog } from "@/providers/learnlog-store";
 import { COMMON_TIMEZONES } from "@/utils/date";
+import { getErrorMessage } from "@/utils/error";
+import { hasAuthSession, saveAuthTokens } from "@/utils/token";
 import { AUTH_VALIDATION, DEFAULT_AUTH_TIMEZONE } from "../constants";
 
 export function RegisterForm() {
   const router = useRouter();
-  const { updateProfile } = useLearnLog();
+  const queryClient = useQueryClient();
+  const registerMutation = useRegister();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -21,15 +26,24 @@ export function RegisterForm() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (event: React.FormEvent) => {
+  useEffect(() => {
+    if (hasAuthSession()) {
+      router.replace("/dashboard");
+    }
+  }, [router]);
+
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError(null);
 
-    if (fullName.trim().length < AUTH_VALIDATION.MIN_NAME_LENGTH) {
-      setError("Please enter your full name.");
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+
+    if (trimmedName.length < AUTH_VALIDATION.MIN_NAME_LENGTH) {
+      setError("Please enter your full name (at least 2 characters).");
       return;
     }
-    if (!email.trim() || !email.includes("@")) {
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
       setError("Please enter a valid email address.");
       return;
     }
@@ -45,16 +59,35 @@ export function RegisterForm() {
     }
 
     setSubmitting(true);
-    updateProfile({
-      full_name: fullName.trim(),
-      email: email.trim(),
-      timezone,
-    });
-    router.push("/dashboard");
+    try {
+      const res = await registerMutation.mutateAsync({
+        body: {
+          name: trimmedName,
+          email: trimmedEmail,
+          password,
+        },
+      });
+      saveAuthTokens(res.data);
+
+      if (timezone && timezone !== DEFAULT_AUTH_TIMEZONE) {
+        try {
+          await userService.updateMe({ body: { timezone } });
+        } catch {
+          // Account created; timezone can still be adjusted in Settings
+        }
+      }
+
+      queryClient.clear();
+      router.replace("/dashboard");
+    } catch (err) {
+      setError(getErrorMessage(err, "Unable to create account."));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-4">
+    <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
       {error && (
         <div
           role="alert"
@@ -132,8 +165,15 @@ export function RegisterForm() {
         </Select>
       </div>
 
-      <Button type="submit" size="lg" className="w-full" disabled={submitting}>
-        {submitting ? "Creating account..." : "Create account"}
+      <Button
+        type="submit"
+        size="lg"
+        className="w-full"
+        disabled={submitting || registerMutation.isPending}
+      >
+        {submitting || registerMutation.isPending
+          ? "Creating account..."
+          : "Create account"}
       </Button>
 
       <p className="pt-2 text-center text-xs text-text-secondary">
